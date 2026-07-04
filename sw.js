@@ -1,5 +1,5 @@
 /* Sari-Sari POS — service worker (offline support) */
-const CACHE = "sarisari-pos-v1";
+const CACHE = "sarisari-pos-v2";
 const ASSETS = ["./", "./index.html"];
 
 self.addEventListener("install", (e) => {

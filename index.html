@@ -149,6 +149,10 @@
   .confirm-yes{border:none;background:var(--rust);color:#fff;font-weight:700}
   .confirm-no{border:1px solid var(--line);background:var(--card)}
 
+  /* font resize */
+  .fs-btn{width:40px;height:36px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:15px;color:var(--ink);font-weight:700}
+  #fs-val{min-width:48px;text-align:center;font-size:14px}
+
   /* nav + toast */
   nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);z-index:40;padding-bottom:env(safe-area-inset-bottom)}
   nav .inner{max-width:640px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
@@ -213,7 +217,7 @@
 "use strict";
 // ================= constants =================
 const KEY_SET = "settings";
-const DEFAULT_SETTINGS = { shopName:"SARI-SARI STORE", shopInfo:"", autoPrint:false, lowStock:3 };
+const DEFAULT_SETTINGS = { shopName:"SARI-SARI STORE", shopInfo:"", autoPrint:false, lowStock:3, fontScale:100 };
 const PERIODS = [ {k:"day",label:"Karon"}, {k:"week",label:"7 Adlaw"}, {k:"month",label:"Bulan"}, {k:"all",label:"Tanan"} ];
 const periodLabel = { day:"Report Karong Adlawa", week:"Report — Miaging 7 ka Adlaw", month:"Report Karong Bulana", all:"Report — Tanan" };
 
@@ -689,7 +693,15 @@ function handleRestore(e){
 }
 
 // ================= render =================
+function applyFontScale(){
+  try {
+    const z = String((SET.fontScale||100)/100);
+    $("#app").style.zoom = z;
+    $("#modal-bg").style.zoom = z;
+  } catch(e){}
+}
 function render(){
+  applyFontScale();
   $("#hdr-title").innerHTML = esc(SET.shopName||"Sari-Sari") + ' <span>POS</span>';
   $("#hdr-date").textContent = new Date().toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});
   renderNav();
@@ -891,7 +903,8 @@ function renderSetting(v){
   h += '<div class="settings-card"><div class="display hd">Detalye sa tindahan (mogawas sa resibo)</div>';
   h += '<input type="text" id="set-name" placeholder="Ngalan sa tindahan" value="'+esc(SET.shopName)+'">';
   h += '<input type="text" id="set-info" placeholder="Address / contact no. (opsyonal)" value="'+esc(SET.shopInfo)+'">';
-  h += '<label class="chk"><input type="checkbox" id="set-autoprint"'+(SET.autoPrint?" checked":"")+'> I-print dayon ang resibo human sa matag halin</label></div>';
+  h += '<label class="chk"><input type="checkbox" id="set-autoprint"'+(SET.autoPrint?" checked":"")+'> I-print dayon ang resibo human sa matag halin</label>'+
+       '<div style="display:flex;align-items:center;gap:10px;margin-top:12px"><span style="font-size:13px;color:var(--muted)">Gidak-on sa letra</span><button class="fs-btn" id="fs-minus">A\u2212</button><span class="mono" id="fs-val">'+(SET.fontScale||100)+'%</span><button class="fs-btn" id="fs-plus">A+</button></div></div>';
 
   h += '<div class="settings-card"><div class="display hd">Backup ug Export</div>';
   h += '<div class="util-row" style="margin-top:0"><button id="csv-sales">\u2B07 CSV \u2014 halin</button>'+
@@ -919,6 +932,15 @@ function renderSetting(v){
   $("#set-name").onblur = () => render();
   $("#set-info").oninput = e => { SET.shopInfo = e.target.value; saveSettings(); };
   $("#set-autoprint").onchange = e => { SET.autoPrint = e.target.checked; saveSettings(); };
+  const setFS = (dlt) => {
+    let f = (SET.fontScale||100) + dlt;
+    f = Math.max(70, Math.min(160, f));
+    SET.fontScale = f;
+    saveSettings(); applyFontScale();
+    $("#fs-val").textContent = f + "%";
+  };
+  $("#fs-minus").onclick = () => setFS(-15);
+  $("#fs-plus").onclick = () => setFS(15);
   $("#csv-sales").onclick = exportSalesCSV;
   $("#csv-prods").onclick = exportProductsCSV;
   $("#bk-dl").onclick = backupJSON;
