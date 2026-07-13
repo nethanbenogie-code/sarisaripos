@@ -109,6 +109,30 @@
   #scan-manual{flex:1;padding:11px;border-radius:10px;border:none;font-size:15px;outline:none}
   #scan-go{padding:0 18px;border-radius:10px;border:none;background:var(--red);color:#fff;font-size:15px;cursor:pointer}
 
+  /* photo-ID mode */
+  #scan-modes{position:absolute;top:56px;left:0;right:0;display:flex;justify-content:center;gap:8px;z-index:2}
+  #scan-modes button{padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font-size:14px;cursor:pointer}
+  #scan-modes button.on{background:#fff;color:var(--ink);border-color:#fff;font-weight:700}
+  #scanner.photo #scan-frame{aspect-ratio:1;border-style:dashed}
+  #scanner.photo #scan-bottom{display:none}
+  #scan-shot{position:absolute;bottom:88px;left:0;right:0;display:none;justify-content:center;z-index:3}
+  #scanner.photo #scan-shot{display:flex}
+  #scan-snap{width:76px;height:76px;border-radius:50%;border:5px solid rgba(255,255,255,.85);background:var(--red);color:#fff;font-size:26px;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+  #scan-snap:disabled{opacity:.5}
+  #scan-cands{position:absolute;left:0;right:0;bottom:0;max-height:56%;overflow:auto;background:rgba(20,16,14,.94);border-top-left-radius:16px;border-top-right-radius:16px;padding:12px;display:none;z-index:4}
+  #scan-cands.show{display:block}
+  #scan-cands .ct{color:#fff;font-size:14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+  #scan-cands .ct button{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
+  .cand{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px;margin-bottom:6px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#fff;cursor:pointer}
+  .cand img,.cand .noimg{width:46px;height:46px;border-radius:8px;object-fit:cover;background:#3a332e;flex:none;display:flex;align-items:center;justify-content:center;font-size:20px}
+  .cand .cn{flex:1;min-width:0}
+  .cand .cn b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  .cand .cn span{font-size:12px;color:#C9C1B8}
+  .cand .pct{font-size:13px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.14)}
+  .cand .pct.hi{background:var(--green)}
+  .sig-box{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px dashed var(--line);border-radius:10px;background:#FAF7F2;font-size:13px;color:var(--muted);margin-bottom:4px}
+  .sig-box b{color:var(--ink)}
+
   /* Rekord / Report */
   .day-title{font-size:15px;padding:0 4px 6px}
   .sum-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
@@ -204,6 +228,12 @@
     <div id="scan-msg">Itutok sa barcode o QR</div>
     <button id="scan-close">\u2715 Sirado</button>
   </div>
+  <div id="scan-modes">
+    <button data-mode="code" class="on">\u2016 Barcode</button>
+    <button data-mode="photo">\uD83D\uDCF7 Litrato</button>
+  </div>
+  <div id="scan-shot"><button id="scan-snap" title="Ilha">\uD83D\uDD0D</button></div>
+  <div id="scan-cands"></div>
   <div id="scan-bottom">
     <input id="scan-manual" placeholder="O i-type ang barcode dinhi" inputmode="text">
     <button id="scan-go">OK</button>
@@ -217,7 +247,7 @@
 "use strict";
 // ================= constants =================
 const KEY_SET = "settings";
-const DEFAULT_SETTINGS = { shopName:"SARI-SARI STORE", shopInfo:"", autoPrint:false, lowStock:3, fontScale:100 };
+const DEFAULT_SETTINGS = { shopName:"SARI-SARI STORE", shopInfo:"", autoPrint:false, lowStock:3, fontScale:100, adminHash:"" };
 const PERIODS = [ {k:"day",label:"Karon"}, {k:"week",label:"7 Adlaw"}, {k:"month",label:"Bulan"}, {k:"all",label:"Tanan"} ];
 const periodLabel = { day:"Report Karong Adlawa", week:"Report — Miaging 7 ka Adlaw", month:"Report Karong Bulana", all:"Report — Tanan" };
 
@@ -230,6 +260,12 @@ let SET = { ...DEFAULT_SETTINGS };
 let S = { tab:"tinda", cart:[], search:"", period:"day", confirmClear:null };
 let scanStream = null, scanLoopId = null, scanActive = false, scanCallback = null, scanContinuous = false;
 let lastScanCode = "", lastScanTime = 0;
+let scanMode = "code";          // "code" = barcode/QR, "photo" = pag-ila sa litrato
+let scanPhotoCb = null;         // unsa ang buhaton sa nakuhaan nga litrato
+let scanAllowModes = true;
+const ID_SURE = 0.62;           // sigurado nga match
+const ID_GAP  = 0.05;           // kalainan sa #1 ug #2
+const ID_MIN  = 0.34;           // ubos pa ani, dili na ipakita
 
 // ================= IndexedDB =================
 function openDB(){
@@ -275,6 +311,8 @@ const timeStr = (ts) => new Date(ts).toLocaleTimeString("en-PH",{hour:"numeric",
 const fullStamp = (ts) => new Date(ts).toLocaleString("en-PH",{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"});
 const startOfDay = (d) => { const x=new Date(d); x.setHours(0,0,0,0); return x; };
 const dstamp = () => new Date().toISOString().slice(0,10);
+const pwHash = (s) => { let h = 2166136261; s = String(s); for (let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h>>>0).toString(16); };
+
 
 let toastTimer=null;
 function toast(msg, bad){
@@ -329,17 +367,129 @@ function compressImage(file, max = 340){
   });
 }
 
+// ================= pag-ila sa litrato (image ID) =================
+// Ang matag litrato sa produkto gihimo'ng gamay nga "fingerprint": 8x8 nga
+// gray, chroma grid, ug hue histogram. Offline kini — walay internet.
+function sigFromSource(src, sx, sy, sw, sh){
+  try {
+    const mid = document.createElement("canvas");
+    mid.width = 64; mid.height = 64;
+    const mx = mid.getContext("2d", { willReadFrequently:true });
+    mx.imageSmoothingEnabled = true;
+    if (mx.imageSmoothingQuality) mx.imageSmoothingQuality = "high";
+    mx.drawImage(src, sx, sy, sw, sh, 0, 0, 64, 64);
+    const c = document.createElement("canvas");
+    c.width = 8; c.height = 8;
+    const cx = c.getContext("2d", { willReadFrequently:true });
+    cx.imageSmoothingEnabled = true;
+    if (cx.imageSmoothingQuality) cx.imageSmoothingQuality = "high";
+    cx.drawImage(mid, 0, 0, 64, 64, 0, 0, 8, 8);
+    return sigFromPixels(cx.getImageData(0, 0, 8, 8).data);
+  } catch(e){ return null; }
+}
+function sigFromPixels(d){
+  const gray = new Array(64), chroma = new Array(128), hue = new Array(16).fill(0);
+  let hsum = 0;
+  for (let i=0;i<64;i++){
+    const r=d[i*4], g=d[i*4+1], b=d[i*4+2];
+    gray[i] = Math.round(0.299*r + 0.587*g + 0.114*b);
+    const s = (r+g+b) || 1;
+    chroma[i*2]   = Math.round(255*r/s);
+    chroma[i*2+1] = Math.round(255*g/s);
+    const mx = Math.max(r,g,b), mn = Math.min(r,g,b), df = mx-mn;
+    let h = 0;
+    if (df > 0){
+      if (mx === r) h = 60*((((g-b)/df)%6+6)%6);
+      else if (mx === g) h = 60*(((b-r)/df)+2);
+      else h = 60*(((r-g)/df)+4);
+    }
+    const sat = mx ? df/mx : 0;
+    const w = sat * (mx/255);
+    hue[Math.min(15, Math.floor(h/22.5))] += w;
+    hsum += w;
+  }
+  if (hsum > 0.0001) for (let i=0;i<16;i++) hue[i] = Math.round(1000*hue[i]/hsum);
+  else for (let i=0;i<16;i++) hue[i] = 0;
+  return { v:1, g:gray, c:chroma, h:hue, m:Math.round(100*hsum/64) };
+}
+function sigSim(a, b){
+  if (!a || !b || !a.g || !b.g) return 0;
+  let ma=0, mb=0;
+  for (let i=0;i<64;i++){ ma+=a.g[i]; mb+=b.g[i]; }
+  ma/=64; mb/=64;
+  let nu=0, da=0, db=0;
+  for (let i=0;i<64;i++){ const x=a.g[i]-ma, y=b.g[i]-mb; nu+=x*y; da+=x*x; db+=y*y; }
+  const ncc = (da>1 && db>1) ? nu/Math.sqrt(da*db) : 0;
+  const gs = Math.max(0, ncc);
+  let cd = 0;
+  for (let i=0;i<128;i++) cd += Math.abs(a.c[i]-b.c[i]);
+  cd /= 128;
+  const cs = Math.max(0, 1 - cd/40);
+  let hs;
+  if ((a.m||0) < 8 && (b.m||0) < 8) hs = 0.75;
+  else {
+    let hi = 0;
+    for (let i=0;i<16;i++) hi += Math.min(a.h[i], b.h[i]);
+    hs = hi/1000;
+  }
+  return 0.30*gs + 0.35*cs + 0.35*hs;
+}
+function sigFromDataURL(url){
+  return new Promise((res) => {
+    if (!url) return res(null);
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth||img.width, h = img.naturalHeight||img.height;
+      const s = Math.round(Math.min(w,h) * 0.92);   // gamayng crop sa gilid
+      res(sigFromSource(img, Math.round((w-s)/2), Math.round((h-s)/2), s, s));
+    };
+    img.onerror = () => res(null);
+    img.src = url;
+  });
+}
+function sigCount(p){ return (p && Array.isArray(p.sigs)) ? p.sigs.length : 0; }
+// ranking sa tanang produkto batok sa usa ka sig
+function rankProducts(sig, limit){
+  const out = [];
+  for (const p of P){
+    if (!Array.isArray(p.sigs) || !p.sigs.length) continue;
+    let best = 0;
+    for (const s of p.sigs){ const v = sigSim(sig, s); if (v > best) best = v; }
+    if (best >= ID_MIN) out.push({ p, sc:best });
+  }
+  out.sort((a,b) => b.sc - a.sc);
+  return out.slice(0, limit || 3);
+}
+// ihatag ang sig sa daan nga produkto nga adunay litrato apan wala pay sig
+async function ensureSigs(){
+  let n = 0;
+  for (const p of P){
+    if (p.img && !sigCount(p)){
+      const s = await sigFromDataURL(p.img);
+      if (s){ s.p = 1; p.sigs = [s]; await idbPut("products", p).catch(()=>{}); n++; }
+    }
+  }
+  return n;
+}
+
 // ================= scanner =================
-async function openScanner(onResult, continuous){
-  scanCallback = onResult;
-  scanContinuous = !!continuous;
+async function openScanner(opt){
+  opt = opt || {};
+  scanCallback = opt.onCode || null;
+  scanPhotoCb = opt.onPhoto || null;
+  scanContinuous = !!opt.continuous;
+  scanAllowModes = opt.modes !== false;
+  scanMode = opt.mode === "photo" ? "photo" : "code";
   lastScanCode = ""; lastScanTime = 0;
-  $("#scanner").style.display = "flex";
+  const sc = $("#scanner");
+  sc.style.display = "flex";
   $("#scan-manual").value = "";
-  const msg = $("#scan-msg");
-  msg.textContent = "Itutok sa barcode o QR";
+  $("#scan-modes").style.display = (scanAllowModes && scanPhotoCb) ? "flex" : "none";
+  hideCands();
+  applyScanMode(opt.hint);
   scanActive = true;
 
+  const msg = $("#scan-msg");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     msg.textContent = "Walay camera niining browser — i-type ang code sa ubos";
     return;
@@ -354,6 +504,16 @@ async function openScanner(onResult, continuous){
     msg.textContent = "Wala gitugot ang camera — i-type ang code sa ubos";
   }
 }
+function applyScanMode(hint){
+  const sc = $("#scanner");
+  sc.classList.toggle("photo", scanMode === "photo");
+  $("#scan-modes").querySelectorAll("button").forEach(b =>
+    b.classList.toggle("on", b.dataset.mode === scanMode));
+  const msg = $("#scan-msg");
+  if (hint) msg.textContent = hint;
+  else if (scanMode === "photo") msg.textContent = "Ibutang ang butang sa kwadro \u2192 pindota ang \uD83D\uDD0D";
+  else msg.textContent = "Itutok sa barcode o QR";
+}
 function startDetectLoop(video, msg){
   let detector = null;
   const hasBD = "BarcodeDetector" in window;
@@ -363,18 +523,21 @@ function startDetectLoop(video, msg){
     } catch(e){ detector = null; }
   }
   const useJsQR = !detector && typeof jsQR === "function";
-  if (!detector && !useJsQR){
-    msg.textContent = "Dili suportado ang pag-scan dinhi — i-type ang code";
-    return;
+  if (!detector && !useJsQR && scanMode === "code"){
+    msg.textContent = scanPhotoCb
+      ? "Dili ma-scan ang barcode dinhi — gamita ang \uD83D\uDCF7 Litrato"
+      : "Dili suportado ang pag-scan dinhi — i-type ang code";
+  } else if (useJsQR && scanMode === "code"){
+    msg.textContent = "QR lang ang ma-scan niining browser (barcode: i-type sa ubos)";
   }
-  if (useJsQR) msg.textContent = "QR lang ang ma-scan niining browser (barcode: i-type sa ubos)";
+  if (!detector && !useJsQR) return;
   const canvas = document.createElement("canvas");
   const cctx = canvas.getContext("2d", { willReadFrequently:true });
   let busy = false;
 
   const tick = async () => {
     if (!scanActive) return;
-    if (!busy && video.readyState >= 2){
+    if (!busy && video.readyState >= 2 && scanCallback){
       busy = true;
       try {
         if (detector){
@@ -411,13 +574,53 @@ function handleScan(code){
     if (cb) cb(code);
   }
 }
+// ---- pagkuha og litrato gikan sa camera ----
+function grabFrame(){
+  const video = $("#scan-video");
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const s = Math.round(Math.min(vw, vh) * 0.7);          // pareha sa kwadro sa screen
+  const sx = Math.round((vw - s) / 2), sy = Math.round((vh - s) / 2);
+  const sig = sigFromSource(video, sx, sy, s, s);
+  const c = document.createElement("canvas");
+  c.width = 340; c.height = 340;
+  const cx = c.getContext("2d");
+  cx.drawImage(video, sx, sy, s, s, 0, 0, 340, 340);
+  let img = null;
+  try { img = c.toDataURL("image/jpeg", 0.72); } catch(e){}
+  return sig ? { sig, img } : null;
+}
+function hideCands(){ const el = $("#scan-cands"); el.classList.remove("show"); el.innerHTML = ""; }
+function showCands(list, title, onPick){
+  const el = $("#scan-cands");
+  let h = '<div class="ct"><span>'+esc(title)+'</span><button id="cand-x">\u2715</button></div>';
+  if (!list.length){
+    h += '<div style="color:#C9C1B8;font-size:13px;padding:6px 2px">Walay susama. Idugang una ang produkto ug tudloi og litrato.</div>';
+  }
+  for (const r of list){
+    const pct = Math.round(r.sc*100);
+    h += '<button class="cand" data-pick="'+esc(r.p.id)+'">'+
+      (r.p.img ? '<img src="'+r.p.img+'" alt="">' : '<div class="noimg">\uD83D\uDECD\uFE0F</div>')+
+      '<div class="cn"><b>'+esc(r.p.name)+'</b><span>'+peso(r.p.price)+' \u00B7 stock '+(r.p.stock||0)+'</span></div>'+
+      '<span class="pct'+(r.sc>=ID_SURE?" hi":"")+'">'+pct+'%</span></button>';
+  }
+  el.innerHTML = h;
+  el.classList.add("show");
+  $("#cand-x").onclick = hideCands;
+  el.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => {
+    hideCands();
+    onPick(prod(b.dataset.pick));
+  });
+}
 function closeScanner(){
   scanActive = false;
   clearTimeout(scanLoopId);
   if (scanStream){ scanStream.getTracks().forEach(t=>t.stop()); scanStream = null; }
   $("#scan-video").srcObject = null;
   $("#scanner").style.display = "none";
-  scanCallback = null;
+  $("#scanner").classList.remove("photo");
+  hideCands();
+  scanCallback = null; scanPhotoCb = null;
 }
 $("#scan-close").onclick = closeScanner;
 $("#scan-go").onclick = () => {
@@ -425,6 +628,18 @@ $("#scan-go").onclick = () => {
   if (v){ $("#scan-manual").value=""; handleScan(v); }
 };
 $("#scan-manual").addEventListener("keydown", e => { if (e.key==="Enter") $("#scan-go").click(); });
+$("#scan-modes").querySelectorAll("button").forEach(b => b.onclick = () => {
+  scanMode = b.dataset.mode;
+  hideCands();
+  applyScanMode();
+});
+$("#scan-snap").onclick = () => {
+  if (!scanPhotoCb) return;
+  const snap = grabFrame();
+  if (!snap){ $("#scan-msg").textContent = "Wala pa andam ang camera — sulayi pag-usab"; return; }
+  beep();
+  scanPhotoCb(snap);
+};
 
 // ================= modal =================
 function openModal(html){ $("#modal").innerHTML = html; $("#modal-bg").style.display = "flex"; }
@@ -434,8 +649,9 @@ $("#modal-bg").addEventListener("click", e => { if (e.target.id === "modal-bg") 
 // ================= product form =================
 function showProductForm(p){
   const isNew = !p;
-  p = p || { id:"p_"+Date.now(), name:"", price:0, cost:0, stock:0, barcode:"", img:null };
+  p = p || { id:"p_"+Date.now(), name:"", price:0, cost:0, stock:0, barcode:"", img:null, sigs:[] };
   let img = p.img;
+  let sigs = Array.isArray(p.sigs) ? p.sigs.slice() : [];
   openModal(
     '<div class="display m-title">'+(isNew?"Bag-ong produkto":"Usba ang produkto")+'</div>'+
     '<div style="display:flex;gap:12px;align-items:flex-start">'+
@@ -449,6 +665,10 @@ function showProductForm(p){
     '<div class="f-label">Barcode / QR</div>'+
     '<div class="f-row"><input class="f-input" id="pf-code" value="'+esc(p.barcode)+'" placeholder="i-scan o i-type">'+
     '<button class="mini-scan" id="pf-scan">\uD83D\uDCF7 Scan</button></div>'+
+    '<div class="f-label">Pag-ila sa litrato <span style="color:var(--muted);font-weight:400">(para sa walay barcode)</span></div>'+
+    '<div class="sig-box"><span id="pf-sig-n" style="flex:1"></span>'+
+      '<button class="mini-scan" id="pf-teach">\uD83D\uDD0D Tudloi</button>'+
+      '<button class="mini-scan" id="pf-sig-clr" style="background:var(--muted)">Papasa</button></div>'+
     '<div class="f-row">'+
       '<div><div class="f-label">Presyo (halin)</div><input class="f-input mono" id="pf-price" type="number" inputmode="decimal" value="'+(p.price||"")+'"></div>'+
       '<div><div class="f-label">Puhunan (cost)</div><input class="f-input mono" id="pf-cost" type="number" inputmode="decimal" value="'+(p.cost||"")+'"></div>'+
@@ -460,19 +680,60 @@ function showProductForm(p){
       '<button class="m-save" id="pf-save">I-save</button>'+
     '</div>'
   );
+  const sigInfo = () => {
+    const n = sigs.length;
+    $("#pf-sig-n").innerHTML = n
+      ? '<b>'+n+' ka litrato</b> nakat-onan \u2014 mailhan na sa camera'
+      : 'Wala pa \u2014 pindota ang <b>Tudloi</b> o pagbutang og litrato sa taas';
+  };
+  sigInfo();
+  const addSig = (s) => {
+    if (!s) return;
+    if (s.p) sigs = sigs.filter(x => !x.p);   // usa ra ka sig gikan sa main photo
+    if (sigs.length >= 5) sigs = sigs.slice(0, 4);
+    sigs.unshift(s);
+    sigInfo();
+  };
   $("#pf-photo").onclick = () => $("#pf-file").click();
   $("#pf-file").onchange = async (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     const d = await compressImage(f);
-    if (d){ img = d; $("#pf-photo").innerHTML = '<img src="'+d+'">'; }
-    else toast("Dili ma-basa ang litrato", true);
+    if (d){
+      img = d;
+      $("#pf-photo").innerHTML = '<img src="'+d+'">';
+      const s = await sigFromDataURL(d);
+      if (s){ s.p = 1; addSig(s); }
+      const hit = s ? rankProducts(s, 1).filter(r => r.p.id !== p.id && r.sc >= ID_SURE) : [];
+      if (hit.length) toast("Pahibalo: susama kini sa \u201C"+hit[0].p.name+"\u201D", true);
+    } else toast("Dili ma-basa ang litrato", true);
   };
-  $("#pf-scan").onclick = () => openScanner((code) => {
-    const other = prodByCode(code);
-    if (other && other.id !== p.id){ toast("Gigamit na kini nga code sa: "+other.name, true); return; }
-    $("#pf-code").value = code;
-  }, false);
+  $("#pf-scan").onclick = () => openScanner({
+    continuous: false,
+    mode: "code",
+    onCode: (code) => {
+      const other = prodByCode(code);
+      if (other && other.id !== p.id){ toast("Gigamit na kini nga code sa: "+other.name, true); return; }
+      $("#pf-code").value = code;
+    },
+    onPhoto: (snap) => {                     // pwede pod motudlo gikan sa scanner
+      if (!img){ img = snap.img; $("#pf-photo").innerHTML = '<img src="'+snap.img+'">'; snap.sig.p = 1; }
+      addSig(snap.sig);
+      $("#scan-msg").textContent = "\u2713 Nakat-on: " + sigs.length + " ka litrato";
+    },
+  });
+  $("#pf-teach").onclick = () => openScanner({
+    continuous: true,
+    mode: "photo",
+    hint: "Litratohi ang butang \u2014 pwede daghang anggulo",
+    onCode: (code) => { if (!$("#pf-code").value) $("#pf-code").value = code; },
+    onPhoto: (snap) => {
+      if (!img){ img = snap.img; $("#pf-photo").innerHTML = '<img src="'+snap.img+'">'; snap.sig.p = 1; }
+      addSig(snap.sig);
+      $("#scan-msg").textContent = "\u2713 Nakat-on: " + sigs.length + " ka litrato (max 5)";
+    },
+  });
+  $("#pf-sig-clr").onclick = () => { sigs = []; sigInfo(); };
   $("#pf-cancel").onclick = closeModal;
   if (!isNew) $("#pf-del").onclick = async () => {
     if (!window.confirm("Papason ang produkto \"" + p.name + "\"?")) return;
@@ -493,7 +754,7 @@ function showProductForm(p){
       price: parseFloat($("#pf-price").value)||0,
       cost: parseFloat($("#pf-cost").value)||0,
       stock: parseInt($("#pf-stock").value)||0,
-      barcode: code, img,
+      barcode: code, img, sigs,
     };
     const i = P.findIndex(x => x.id === p.id);
     if (i >= 0) P[i] = upd; else P.push(upd);
@@ -515,12 +776,38 @@ function addToCart(pid, silent){
 function renderIfTinda(){ if (S.tab === "tinda") render(); }
 function cartTotal(){ return S.cart.reduce((s,c)=>s+c.price*c.qty,0); }
 
-function scanForCheckout(){
-  openScanner((code) => {
-    const p = prodByCode(code);
-    if (p){ addToCart(p.id, true); $("#scan-msg").textContent = "\u2713 " + p.name + " — " + peso(p.price); }
-    else { $("#scan-msg").textContent = "Wala sa listahan: " + code; }
-  }, true);
+function scanForCheckout(mode){
+  openScanner({
+    continuous: true,
+    mode: mode === "photo" ? "photo" : "code",
+    onCode: (code) => {
+      const p = prodByCode(code);
+      if (p){ addToCart(p.id, true); $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price); }
+      else { $("#scan-msg").textContent = "Wala sa listahan: " + code; }
+    },
+    onPhoto: (snap) => {
+      const hits = rankProducts(snap.sig, 3);
+      const sure = hits.length && hits[0].sc >= ID_SURE &&
+                   (hits.length < 2 || hits[0].sc - hits[1].sc >= ID_GAP);
+      if (sure){
+        const p = hits[0].p;
+        addToCart(p.id, true);
+        $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price) +
+          "  ("+Math.round(hits[0].sc*100)+"%)";
+        return;
+      }
+      $("#scan-msg").textContent = hits.length ? "Kinsa niini?" : "Wala mailhi";
+      showCands(hits, hits.length ? "Pilia ang husto" : "Walay susama nga produkto", (p) => {
+        if (!p) return;
+        addToCart(p.id, true);
+        $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price);
+        // tudloan ang app aron mas paspas sunod
+        const s = snap.sig;
+        p.sigs = Array.isArray(p.sigs) ? p.sigs : [];
+        if (p.sigs.length < 5){ p.sigs.push(s); idbPut("products", p).catch(()=>{}); }
+      });
+    },
+  });
 }
 
 function showCheckout(){
@@ -677,6 +964,7 @@ function handleRestore(e){
       const prods = Array.isArray(d.products) ? d.products : [];
       const sales = Array.isArray(d.sales) ? d.sales : [];
       if (!window.confirm("Ilisan ang tanang data karon gamit ang backup?\n("+prods.length+" produkto, "+sales.length+" halin)")) return;
+      if (SET.adminHash){ const pw = window.prompt("Admin password aron i-restore (mopuli sa database):"); if (pw===null) return; if (pwHash(pw) !== SET.adminHash){ toast("Sayop ang admin password", true); return; } }
       P = prods; SALES = sales; SET = { ...DEFAULT_SETTINGS, ...(d.settings||{}) };
       try {
         await idbClear("products"); await idbClear("sales");
@@ -742,7 +1030,8 @@ function renderTinda(v){
   let h = '<div class="tinda"><div>';
   h += '<div class="scan-row">'+
        '<button class="display scan-btn" id="btn-scan">\uD83D\uDCF7 I-scan</button>'+
-       '<input class="search" id="tinda-search" placeholder="Pangita og produkto..." value="'+esc(S.search)+'">'+
+       '<button class="display scan-btn" id="btn-idscan" style="background:var(--ink)">\uD83D\uDD0D Ilha</button>'+
+       '<input class="search" id="tinda-search" placeholder="Pangita..." value="'+esc(S.search)+'">'+
        '</div>';
   if (!P.length){
     h += '<div class="empty-box">Wala pay produkto. Adto sa <b>Produkto</b> tab aron magdugang — pwede nimo litratohan ug i-scan ang barcode.</div>';
@@ -780,7 +1069,8 @@ function renderTinda(v){
     const ll = P.filter(p => !qq || p.name.toLowerCase().includes(qq) || (p.barcode||"").includes(qq));
     if (grid){ grid.innerHTML = ll.map(productCard).join(""); bindBuy(v); }
   };
-  $("#btn-scan").onclick = scanForCheckout;
+  $("#btn-scan").onclick = () => scanForCheckout("code");
+  $("#btn-idscan").onclick = () => scanForCheckout("photo");
   bindBuy(v);
   v.querySelectorAll("[data-plus]").forEach(b => b.onclick = () => { const c=S.cart.find(x=>x.pid===b.dataset.plus); if(c) c.qty++; render(); });
   v.querySelectorAll("[data-minus]").forEach(b => b.onclick = () => {
@@ -808,10 +1098,14 @@ function renderProdukto(v){
     const sorted = [...P].sort((a,b)=>a.name.localeCompare(b.name));
     h += '<div class="card" style="margin-top:12px">';
     for (const p of sorted){
+      const tags = [];
+      if (p.barcode) tags.push("\u2016 " + esc(p.barcode));
+      if (sigCount(p)) tags.push("\uD83D\uDD0D litrato-ID (" + sigCount(p) + ")");
+      if (!tags.length) tags.push("walay barcode / litrato-ID");
       h += '<div class="inv-row" data-edit="'+esc(p.id)+'">'+
         (p.img ? '<img src="'+p.img+'" alt="">' : '<div class="ph-empty2">\uD83D\uDECD\uFE0F</div>')+
         '<div class="info"><div class="nm">'+esc(p.name)+'</div>'+
-        '<div class="sub">'+(p.barcode ? "\u2016 "+esc(p.barcode) : "walay barcode")+'</div></div>'+
+        '<div class="sub">'+tags.join(" \u00B7 ")+'</div></div>'+
         '<div><div class="mono pr">'+peso(p.price)+'</div>'+
         '<div class="mono st'+(p.stock<=low?" low":"")+'">'+(p.stock||0)+' pcs</div></div></div>';
     }
@@ -914,12 +1208,26 @@ function renderSetting(v){
   h += '<input type="file" id="bk-file" accept="application/json,.json" style="display:none">';
   h += '<div style="font-size:12px;color:var(--muted);margin-top:8px">Ang backup naglakip sa tanang produkto (apil litrato), halin, ug settings. Regular kining i-download ug i-save sa Google Drive o email.</div></div>';
 
+  h += '<div class="settings-card"><div class="display hd">Admin password</div>';
+  if (!SET.adminHash){
+    h += '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Kung adunay password, kinahanglan kini aron magamit ang Danger zone.</div>';
+    h += '<input type="password" id="ap-new" class="f-input" placeholder="Bag-ong password" style="margin-bottom:8px">';
+    h += '<div class="util-row" style="margin-top:0"><button id="ap-set">I-set ang password</button></div>';
+  } else {
+    h += '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Adunay admin password. Aron usbon o kuhaon: ibutang ang karon nga password (blanko ang bag-o = kuhaon).</div>';
+    h += '<input type="password" id="ap-cur" class="f-input" placeholder="Karon nga password" style="margin-bottom:8px">';
+    h += '<input type="password" id="ap-new" class="f-input" placeholder="Bag-ong password (blanko = kuhaon)" style="margin-bottom:8px">';
+    h += '<div class="util-row" style="margin-top:0"><button id="ap-change">I-usab / Kuhaa</button></div>';
+  }
+  h += '</div>';
+
   h += '<div class="settings-card"><div class="display hd">Danger zone</div>';
   h += '<div class="util-row" style="margin-top:0"><button class="danger" id="clr-sales">Papasa ang mga halin</button>'+
        '<button class="danger" id="clr-all">Papasa ang TANAN</button></div>';
   if (S.confirmClear){
     const all = S.confirmClear==="all";
     h += '<div class="confirm-box">'+(all ? "Papason ang TANAN: produkto, litrato, halin, ug settings." : "Papason ang tanang rekord sa halin.")+' Dili na kini mabalik.'+
+         (SET.adminHash ? '<input type="password" id="clr-pass" class="f-input" placeholder="Admin password" style="margin-top:8px">' : '')+
          '<div class="btns"><button class="confirm-yes" id="clr-yes">Oo, papasa</button>'+
          '<button class="confirm-no" id="clr-no">Ayaw</button></div></div>';
   }
@@ -941,6 +1249,22 @@ function renderSetting(v){
   };
   $("#fs-minus").onclick = () => setFS(-15);
   $("#fs-plus").onclick = () => setFS(15);
+  const apSet = $("#ap-set");
+  if (apSet) apSet.onclick = () => {
+    const v = $("#ap-new").value;
+    if (!v){ toast("Ibutang ang password", true); return; }
+    SET.adminHash = pwHash(v);
+    saveSettings(); render();
+    toast("Na-set ang admin password");
+  };
+  const apChange = $("#ap-change");
+  if (apChange) apChange.onclick = () => {
+    if (pwHash($("#ap-cur").value) !== SET.adminHash){ toast("Sayop ang password", true); return; }
+    const v = $("#ap-new").value;
+    SET.adminHash = v ? pwHash(v) : "";
+    saveSettings(); render();
+    toast(v ? "Nausab ang password" : "Gikuha ang password");
+  };
   $("#csv-sales").onclick = exportSalesCSV;
   $("#csv-prods").onclick = exportProductsCSV;
   $("#bk-dl").onclick = backupJSON;
@@ -950,6 +1274,7 @@ function renderSetting(v){
   $("#clr-all").onclick = () => { S.confirmClear = "all"; render(); };
   const cy = $("#clr-yes");
   if (cy) cy.onclick = async () => {
+    if (SET.adminHash && pwHash(($("#clr-pass")||{value:""}).value||"") !== SET.adminHash){ toast("Sayop ang admin password", true); return; }
     if (S.confirmClear === "all"){
       P = []; SALES = []; SET = { ...DEFAULT_SETTINGS }; S.cart = [];
       try { await idbClear("products"); await idbClear("sales"); await saveSettings(); } catch(e){}
@@ -1009,6 +1334,11 @@ function renderSetting(v){
   }
   render();
   if (MEM_ONLY) toast("Pahibalo: dili ma-save ang data niining browser", true);
+  // himoon ang litrato-ID sa mga daan nga produkto nga adunay litrato
+  try {
+    const n = await ensureSigs();
+    if (n){ render(); toast("Naandam ang litrato-ID sa "+n+" ka produkto"); }
+  } catch(e){}
 })();
 </script>
 </body>
