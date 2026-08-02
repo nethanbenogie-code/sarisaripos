@@ -109,30 +109,6 @@
   #scan-manual{flex:1;padding:11px;border-radius:10px;border:none;font-size:15px;outline:none}
   #scan-go{padding:0 18px;border-radius:10px;border:none;background:var(--red);color:#fff;font-size:15px;cursor:pointer}
 
-  /* photo-ID mode */
-  #scan-modes{position:absolute;top:56px;left:0;right:0;display:flex;justify-content:center;gap:8px;z-index:2}
-  #scan-modes button{padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font-size:14px;cursor:pointer}
-  #scan-modes button.on{background:#fff;color:var(--ink);border-color:#fff;font-weight:700}
-  #scanner.photo #scan-frame{aspect-ratio:1;border-style:dashed}
-  #scanner.photo #scan-bottom{display:none}
-  #scan-shot{position:absolute;bottom:88px;left:0;right:0;display:none;justify-content:center;z-index:3}
-  #scanner.photo #scan-shot{display:flex}
-  #scan-snap{width:76px;height:76px;border-radius:50%;border:5px solid rgba(255,255,255,.85);background:var(--red);color:#fff;font-size:26px;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
-  #scan-snap:disabled{opacity:.5}
-  #scan-cands{position:absolute;left:0;right:0;bottom:0;max-height:56%;overflow:auto;background:rgba(20,16,14,.94);border-top-left-radius:16px;border-top-right-radius:16px;padding:12px;display:none;z-index:4}
-  #scan-cands.show{display:block}
-  #scan-cands .ct{color:#fff;font-size:14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
-  #scan-cands .ct button{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
-  .cand{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px;margin-bottom:6px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#fff;cursor:pointer}
-  .cand img,.cand .noimg{width:46px;height:46px;border-radius:8px;object-fit:cover;background:#3a332e;flex:none;display:flex;align-items:center;justify-content:center;font-size:20px}
-  .cand .cn{flex:1;min-width:0}
-  .cand .cn b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-  .cand .cn span{font-size:12px;color:#C9C1B8}
-  .cand .pct{font-size:13px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.14)}
-  .cand .pct.hi{background:var(--green)}
-  .sig-box{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px dashed var(--line);border-radius:10px;background:#FAF7F2;font-size:13px;color:var(--muted);margin-bottom:4px}
-  .sig-box b{color:var(--ink)}
-
   /* Rekord / Report */
   .day-title{font-size:15px;padding:0 4px 6px}
   .sum-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
@@ -213,6 +189,7 @@
       <div class="display title" id="hdr-title">Sari-Sari <span>POS</span></div>
       <div class="mono date" id="hdr-date"></div>
     </header>
+    <div id="trial-banner"></div>
     <main id="view"></main>
   </div>
   <div id="toast"></div>
@@ -228,12 +205,6 @@
     <div id="scan-msg">Itutok sa barcode o QR</div>
     <button id="scan-close">\u2715 Sirado</button>
   </div>
-  <div id="scan-modes">
-    <button data-mode="code" class="on">\u2016 Barcode</button>
-    <button data-mode="photo">\uD83D\uDCF7 Litrato</button>
-  </div>
-  <div id="scan-shot"><button id="scan-snap" title="Ilha">\uD83D\uDD0D</button></div>
-  <div id="scan-cands"></div>
   <div id="scan-bottom">
     <input id="scan-manual" placeholder="O i-type ang barcode dinhi" inputmode="text">
     <button id="scan-go">OK</button>
@@ -248,6 +219,14 @@
 // ================= constants =================
 const KEY_SET = "settings";
 const DEFAULT_SETTINGS = { shopName:"SARI-SARI STORE", shopInfo:"", autoPrint:false, lowStock:3, fontScale:100, adminHash:"" };
+const TRIAL_DAYS = 15;
+const TRIAL_MS = TRIAL_DAYS*86400000;
+let TRIAL = { installDate:0, lastSeen:0 };
+function trialNow(){ return Math.max(Date.now(), TRIAL.lastSeen||0); }
+function trialElapsed(){ return trialNow() - (TRIAL.installDate||trialNow()); }
+function trialExpired(){ return false; } /* FULL VERSION — walay expiration */
+function daysLeft(){ return Math.max(0, Math.ceil((TRIAL_MS - trialElapsed())/86400000)); }
+function guardWrite(){ if (trialExpired()){ toast("Nahuman na ang "+TRIAL_DAYS+"-ka-adlaw nga trial. Read-only na — i-backup ang data.", true); return true; } return false; }
 const PERIODS = [ {k:"day",label:"Karon"}, {k:"week",label:"7 Adlaw"}, {k:"month",label:"Bulan"}, {k:"all",label:"Tanan"} ];
 const periodLabel = { day:"Report Karong Adlawa", week:"Report — Miaging 7 ka Adlaw", month:"Report Karong Bulana", all:"Report — Tanan" };
 
@@ -257,15 +236,28 @@ let MEM_ONLY = false;           // fallback kung walay IndexedDB
 let P = [];                     // products
 let SALES = [];                 // sales
 let SET = { ...DEFAULT_SETTINGS };
+let CUST = [], PAYS = [], EXPS = [], CLOSINGS = [];
+function saveCust(){ return idbPut("kv",{k:"customers",v:CUST}).catch(()=>{}); }
+function savePays(){ return idbPut("kv",{k:"payments",v:PAYS}).catch(()=>{}); }
+function saveExps(){ return idbPut("kv",{k:"expenses",v:EXPS}).catch(()=>{}); }
+function saveClosings(){ return idbPut("kv",{k:"closings",v:CLOSINGS}).catch(()=>{}); }
+function cust(id){ return CUST.find(c=>c.id===id) || null; }
+function todayFigures(){
+  const f = { total:0, cash:0, gcash:0, lista:0, collect:0, gastos:0 };
+  for (const s of SALES){ if (!inPeriod(s.ts,"day")) continue;
+    f.total += s.total;
+    if (s.method==="gcash") f.gcash += s.total;
+    else if (s.method==="lista") f.lista += s.total;
+    else f.cash += s.total;
+  }
+  for (const p of PAYS) if (inPeriod(p.ts,"day")) f.collect += p.amount;
+  for (const e of EXPS) if (inPeriod(e.ts,"day")) f.gastos += e.amount;
+  f.drawer = f.cash + f.collect - f.gastos;
+  return f;
+}
 let S = { tab:"tinda", cart:[], search:"", period:"day", confirmClear:null };
 let scanStream = null, scanLoopId = null, scanActive = false, scanCallback = null, scanContinuous = false;
 let lastScanCode = "", lastScanTime = 0;
-let scanMode = "code";          // "code" = barcode/QR, "photo" = pag-ila sa litrato
-let scanPhotoCb = null;         // unsa ang buhaton sa nakuhaan nga litrato
-let scanAllowModes = true;
-const ID_SURE = 0.62;           // sigurado nga match
-const ID_GAP  = 0.05;           // kalainan sa #1 ug #2
-const ID_MIN  = 0.34;           // ubos pa ani, dili na ipakita
 
 // ================= IndexedDB =================
 function openDB(){
@@ -298,6 +290,10 @@ function idbAll(name){
 function idbClear(name){
   if (MEM_ONLY) return Promise.resolve();
   return new Promise((res, rej) => { const q = store(name,"readwrite").clear(); q.onsuccess=()=>res(); q.onerror=()=>rej(q.error); });
+}
+function idbGet(name, key){
+  if (MEM_ONLY) return Promise.resolve(null);
+  return new Promise((res) => { try{ const q = store(name,"readonly").get(key); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null);}catch(e){res(null);} });
 }
 function saveSettings(){ return idbPut("kv", { k:KEY_SET, v:SET }).catch(()=>{}); }
 
@@ -367,129 +363,17 @@ function compressImage(file, max = 340){
   });
 }
 
-// ================= pag-ila sa litrato (image ID) =================
-// Ang matag litrato sa produkto gihimo'ng gamay nga "fingerprint": 8x8 nga
-// gray, chroma grid, ug hue histogram. Offline kini — walay internet.
-function sigFromSource(src, sx, sy, sw, sh){
-  try {
-    const mid = document.createElement("canvas");
-    mid.width = 64; mid.height = 64;
-    const mx = mid.getContext("2d", { willReadFrequently:true });
-    mx.imageSmoothingEnabled = true;
-    if (mx.imageSmoothingQuality) mx.imageSmoothingQuality = "high";
-    mx.drawImage(src, sx, sy, sw, sh, 0, 0, 64, 64);
-    const c = document.createElement("canvas");
-    c.width = 8; c.height = 8;
-    const cx = c.getContext("2d", { willReadFrequently:true });
-    cx.imageSmoothingEnabled = true;
-    if (cx.imageSmoothingQuality) cx.imageSmoothingQuality = "high";
-    cx.drawImage(mid, 0, 0, 64, 64, 0, 0, 8, 8);
-    return sigFromPixels(cx.getImageData(0, 0, 8, 8).data);
-  } catch(e){ return null; }
-}
-function sigFromPixels(d){
-  const gray = new Array(64), chroma = new Array(128), hue = new Array(16).fill(0);
-  let hsum = 0;
-  for (let i=0;i<64;i++){
-    const r=d[i*4], g=d[i*4+1], b=d[i*4+2];
-    gray[i] = Math.round(0.299*r + 0.587*g + 0.114*b);
-    const s = (r+g+b) || 1;
-    chroma[i*2]   = Math.round(255*r/s);
-    chroma[i*2+1] = Math.round(255*g/s);
-    const mx = Math.max(r,g,b), mn = Math.min(r,g,b), df = mx-mn;
-    let h = 0;
-    if (df > 0){
-      if (mx === r) h = 60*((((g-b)/df)%6+6)%6);
-      else if (mx === g) h = 60*(((b-r)/df)+2);
-      else h = 60*(((r-g)/df)+4);
-    }
-    const sat = mx ? df/mx : 0;
-    const w = sat * (mx/255);
-    hue[Math.min(15, Math.floor(h/22.5))] += w;
-    hsum += w;
-  }
-  if (hsum > 0.0001) for (let i=0;i<16;i++) hue[i] = Math.round(1000*hue[i]/hsum);
-  else for (let i=0;i<16;i++) hue[i] = 0;
-  return { v:1, g:gray, c:chroma, h:hue, m:Math.round(100*hsum/64) };
-}
-function sigSim(a, b){
-  if (!a || !b || !a.g || !b.g) return 0;
-  let ma=0, mb=0;
-  for (let i=0;i<64;i++){ ma+=a.g[i]; mb+=b.g[i]; }
-  ma/=64; mb/=64;
-  let nu=0, da=0, db=0;
-  for (let i=0;i<64;i++){ const x=a.g[i]-ma, y=b.g[i]-mb; nu+=x*y; da+=x*x; db+=y*y; }
-  const ncc = (da>1 && db>1) ? nu/Math.sqrt(da*db) : 0;
-  const gs = Math.max(0, ncc);
-  let cd = 0;
-  for (let i=0;i<128;i++) cd += Math.abs(a.c[i]-b.c[i]);
-  cd /= 128;
-  const cs = Math.max(0, 1 - cd/40);
-  let hs;
-  if ((a.m||0) < 8 && (b.m||0) < 8) hs = 0.75;
-  else {
-    let hi = 0;
-    for (let i=0;i<16;i++) hi += Math.min(a.h[i], b.h[i]);
-    hs = hi/1000;
-  }
-  return 0.30*gs + 0.35*cs + 0.35*hs;
-}
-function sigFromDataURL(url){
-  return new Promise((res) => {
-    if (!url) return res(null);
-    const img = new Image();
-    img.onload = () => {
-      const w = img.naturalWidth||img.width, h = img.naturalHeight||img.height;
-      const s = Math.round(Math.min(w,h) * 0.92);   // gamayng crop sa gilid
-      res(sigFromSource(img, Math.round((w-s)/2), Math.round((h-s)/2), s, s));
-    };
-    img.onerror = () => res(null);
-    img.src = url;
-  });
-}
-function sigCount(p){ return (p && Array.isArray(p.sigs)) ? p.sigs.length : 0; }
-// ranking sa tanang produkto batok sa usa ka sig
-function rankProducts(sig, limit){
-  const out = [];
-  for (const p of P){
-    if (!Array.isArray(p.sigs) || !p.sigs.length) continue;
-    let best = 0;
-    for (const s of p.sigs){ const v = sigSim(sig, s); if (v > best) best = v; }
-    if (best >= ID_MIN) out.push({ p, sc:best });
-  }
-  out.sort((a,b) => b.sc - a.sc);
-  return out.slice(0, limit || 3);
-}
-// ihatag ang sig sa daan nga produkto nga adunay litrato apan wala pay sig
-async function ensureSigs(){
-  let n = 0;
-  for (const p of P){
-    if (p.img && !sigCount(p)){
-      const s = await sigFromDataURL(p.img);
-      if (s){ s.p = 1; p.sigs = [s]; await idbPut("products", p).catch(()=>{}); n++; }
-    }
-  }
-  return n;
-}
-
 // ================= scanner =================
-async function openScanner(opt){
-  opt = opt || {};
-  scanCallback = opt.onCode || null;
-  scanPhotoCb = opt.onPhoto || null;
-  scanContinuous = !!opt.continuous;
-  scanAllowModes = opt.modes !== false;
-  scanMode = opt.mode === "photo" ? "photo" : "code";
+async function openScanner(onResult, continuous){
+  scanCallback = onResult;
+  scanContinuous = !!continuous;
   lastScanCode = ""; lastScanTime = 0;
-  const sc = $("#scanner");
-  sc.style.display = "flex";
+  $("#scanner").style.display = "flex";
   $("#scan-manual").value = "";
-  $("#scan-modes").style.display = (scanAllowModes && scanPhotoCb) ? "flex" : "none";
-  hideCands();
-  applyScanMode(opt.hint);
+  const msg = $("#scan-msg");
+  msg.textContent = "Itutok sa barcode o QR";
   scanActive = true;
 
-  const msg = $("#scan-msg");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     msg.textContent = "Walay camera niining browser — i-type ang code sa ubos";
     return;
@@ -504,16 +388,6 @@ async function openScanner(opt){
     msg.textContent = "Wala gitugot ang camera — i-type ang code sa ubos";
   }
 }
-function applyScanMode(hint){
-  const sc = $("#scanner");
-  sc.classList.toggle("photo", scanMode === "photo");
-  $("#scan-modes").querySelectorAll("button").forEach(b =>
-    b.classList.toggle("on", b.dataset.mode === scanMode));
-  const msg = $("#scan-msg");
-  if (hint) msg.textContent = hint;
-  else if (scanMode === "photo") msg.textContent = "Ibutang ang butang sa kwadro \u2192 pindota ang \uD83D\uDD0D";
-  else msg.textContent = "Itutok sa barcode o QR";
-}
 function startDetectLoop(video, msg){
   let detector = null;
   const hasBD = "BarcodeDetector" in window;
@@ -523,21 +397,18 @@ function startDetectLoop(video, msg){
     } catch(e){ detector = null; }
   }
   const useJsQR = !detector && typeof jsQR === "function";
-  if (!detector && !useJsQR && scanMode === "code"){
-    msg.textContent = scanPhotoCb
-      ? "Dili ma-scan ang barcode dinhi — gamita ang \uD83D\uDCF7 Litrato"
-      : "Dili suportado ang pag-scan dinhi — i-type ang code";
-  } else if (useJsQR && scanMode === "code"){
-    msg.textContent = "QR lang ang ma-scan niining browser (barcode: i-type sa ubos)";
+  if (!detector && !useJsQR){
+    msg.textContent = "Dili suportado ang pag-scan dinhi — i-type ang code";
+    return;
   }
-  if (!detector && !useJsQR) return;
+  if (useJsQR) msg.textContent = "QR lang ang ma-scan niining browser (barcode: i-type sa ubos)";
   const canvas = document.createElement("canvas");
   const cctx = canvas.getContext("2d", { willReadFrequently:true });
   let busy = false;
 
   const tick = async () => {
     if (!scanActive) return;
-    if (!busy && video.readyState >= 2 && scanCallback){
+    if (!busy && video.readyState >= 2){
       busy = true;
       try {
         if (detector){
@@ -574,53 +445,13 @@ function handleScan(code){
     if (cb) cb(code);
   }
 }
-// ---- pagkuha og litrato gikan sa camera ----
-function grabFrame(){
-  const video = $("#scan-video");
-  const vw = video.videoWidth, vh = video.videoHeight;
-  if (!vw || !vh) return null;
-  const s = Math.round(Math.min(vw, vh) * 0.7);          // pareha sa kwadro sa screen
-  const sx = Math.round((vw - s) / 2), sy = Math.round((vh - s) / 2);
-  const sig = sigFromSource(video, sx, sy, s, s);
-  const c = document.createElement("canvas");
-  c.width = 340; c.height = 340;
-  const cx = c.getContext("2d");
-  cx.drawImage(video, sx, sy, s, s, 0, 0, 340, 340);
-  let img = null;
-  try { img = c.toDataURL("image/jpeg", 0.72); } catch(e){}
-  return sig ? { sig, img } : null;
-}
-function hideCands(){ const el = $("#scan-cands"); el.classList.remove("show"); el.innerHTML = ""; }
-function showCands(list, title, onPick){
-  const el = $("#scan-cands");
-  let h = '<div class="ct"><span>'+esc(title)+'</span><button id="cand-x">\u2715</button></div>';
-  if (!list.length){
-    h += '<div style="color:#C9C1B8;font-size:13px;padding:6px 2px">Walay susama. Idugang una ang produkto ug tudloi og litrato.</div>';
-  }
-  for (const r of list){
-    const pct = Math.round(r.sc*100);
-    h += '<button class="cand" data-pick="'+esc(r.p.id)+'">'+
-      (r.p.img ? '<img src="'+r.p.img+'" alt="">' : '<div class="noimg">\uD83D\uDECD\uFE0F</div>')+
-      '<div class="cn"><b>'+esc(r.p.name)+'</b><span>'+peso(r.p.price)+' \u00B7 stock '+(r.p.stock||0)+'</span></div>'+
-      '<span class="pct'+(r.sc>=ID_SURE?" hi":"")+'">'+pct+'%</span></button>';
-  }
-  el.innerHTML = h;
-  el.classList.add("show");
-  $("#cand-x").onclick = hideCands;
-  el.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => {
-    hideCands();
-    onPick(prod(b.dataset.pick));
-  });
-}
 function closeScanner(){
   scanActive = false;
   clearTimeout(scanLoopId);
   if (scanStream){ scanStream.getTracks().forEach(t=>t.stop()); scanStream = null; }
   $("#scan-video").srcObject = null;
   $("#scanner").style.display = "none";
-  $("#scanner").classList.remove("photo");
-  hideCands();
-  scanCallback = null; scanPhotoCb = null;
+  scanCallback = null;
 }
 $("#scan-close").onclick = closeScanner;
 $("#scan-go").onclick = () => {
@@ -628,18 +459,6 @@ $("#scan-go").onclick = () => {
   if (v){ $("#scan-manual").value=""; handleScan(v); }
 };
 $("#scan-manual").addEventListener("keydown", e => { if (e.key==="Enter") $("#scan-go").click(); });
-$("#scan-modes").querySelectorAll("button").forEach(b => b.onclick = () => {
-  scanMode = b.dataset.mode;
-  hideCands();
-  applyScanMode();
-});
-$("#scan-snap").onclick = () => {
-  if (!scanPhotoCb) return;
-  const snap = grabFrame();
-  if (!snap){ $("#scan-msg").textContent = "Wala pa andam ang camera — sulayi pag-usab"; return; }
-  beep();
-  scanPhotoCb(snap);
-};
 
 // ================= modal =================
 function openModal(html){ $("#modal").innerHTML = html; $("#modal-bg").style.display = "flex"; }
@@ -649,9 +468,8 @@ $("#modal-bg").addEventListener("click", e => { if (e.target.id === "modal-bg") 
 // ================= product form =================
 function showProductForm(p){
   const isNew = !p;
-  p = p || { id:"p_"+Date.now(), name:"", price:0, cost:0, stock:0, barcode:"", img:null, sigs:[] };
+  p = p || { id:"p_"+Date.now(), name:"", price:0, cost:0, stock:0, barcode:"", img:null };
   let img = p.img;
-  let sigs = Array.isArray(p.sigs) ? p.sigs.slice() : [];
   openModal(
     '<div class="display m-title">'+(isNew?"Bag-ong produkto":"Usba ang produkto")+'</div>'+
     '<div style="display:flex;gap:12px;align-items:flex-start">'+
@@ -665,10 +483,6 @@ function showProductForm(p){
     '<div class="f-label">Barcode / QR</div>'+
     '<div class="f-row"><input class="f-input" id="pf-code" value="'+esc(p.barcode)+'" placeholder="i-scan o i-type">'+
     '<button class="mini-scan" id="pf-scan">\uD83D\uDCF7 Scan</button></div>'+
-    '<div class="f-label">Pag-ila sa litrato <span style="color:var(--muted);font-weight:400">(para sa walay barcode)</span></div>'+
-    '<div class="sig-box"><span id="pf-sig-n" style="flex:1"></span>'+
-      '<button class="mini-scan" id="pf-teach">\uD83D\uDD0D Tudloi</button>'+
-      '<button class="mini-scan" id="pf-sig-clr" style="background:var(--muted)">Papasa</button></div>'+
     '<div class="f-row">'+
       '<div><div class="f-label">Presyo (halin)</div><input class="f-input mono" id="pf-price" type="number" inputmode="decimal" value="'+(p.price||"")+'"></div>'+
       '<div><div class="f-label">Puhunan (cost)</div><input class="f-input mono" id="pf-cost" type="number" inputmode="decimal" value="'+(p.cost||"")+'"></div>'+
@@ -680,62 +494,22 @@ function showProductForm(p){
       '<button class="m-save" id="pf-save">I-save</button>'+
     '</div>'
   );
-  const sigInfo = () => {
-    const n = sigs.length;
-    $("#pf-sig-n").innerHTML = n
-      ? '<b>'+n+' ka litrato</b> nakat-onan \u2014 mailhan na sa camera'
-      : 'Wala pa \u2014 pindota ang <b>Tudloi</b> o pagbutang og litrato sa taas';
-  };
-  sigInfo();
-  const addSig = (s) => {
-    if (!s) return;
-    if (s.p) sigs = sigs.filter(x => !x.p);   // usa ra ka sig gikan sa main photo
-    if (sigs.length >= 5) sigs = sigs.slice(0, 4);
-    sigs.unshift(s);
-    sigInfo();
-  };
   $("#pf-photo").onclick = () => $("#pf-file").click();
   $("#pf-file").onchange = async (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     const d = await compressImage(f);
-    if (d){
-      img = d;
-      $("#pf-photo").innerHTML = '<img src="'+d+'">';
-      const s = await sigFromDataURL(d);
-      if (s){ s.p = 1; addSig(s); }
-      const hit = s ? rankProducts(s, 1).filter(r => r.p.id !== p.id && r.sc >= ID_SURE) : [];
-      if (hit.length) toast("Pahibalo: susama kini sa \u201C"+hit[0].p.name+"\u201D", true);
-    } else toast("Dili ma-basa ang litrato", true);
+    if (d){ img = d; $("#pf-photo").innerHTML = '<img src="'+d+'">'; }
+    else toast("Dili ma-basa ang litrato", true);
   };
-  $("#pf-scan").onclick = () => openScanner({
-    continuous: false,
-    mode: "code",
-    onCode: (code) => {
-      const other = prodByCode(code);
-      if (other && other.id !== p.id){ toast("Gigamit na kini nga code sa: "+other.name, true); return; }
-      $("#pf-code").value = code;
-    },
-    onPhoto: (snap) => {                     // pwede pod motudlo gikan sa scanner
-      if (!img){ img = snap.img; $("#pf-photo").innerHTML = '<img src="'+snap.img+'">'; snap.sig.p = 1; }
-      addSig(snap.sig);
-      $("#scan-msg").textContent = "\u2713 Nakat-on: " + sigs.length + " ka litrato";
-    },
-  });
-  $("#pf-teach").onclick = () => openScanner({
-    continuous: true,
-    mode: "photo",
-    hint: "Litratohi ang butang \u2014 pwede daghang anggulo",
-    onCode: (code) => { if (!$("#pf-code").value) $("#pf-code").value = code; },
-    onPhoto: (snap) => {
-      if (!img){ img = snap.img; $("#pf-photo").innerHTML = '<img src="'+snap.img+'">'; snap.sig.p = 1; }
-      addSig(snap.sig);
-      $("#scan-msg").textContent = "\u2713 Nakat-on: " + sigs.length + " ka litrato (max 5)";
-    },
-  });
-  $("#pf-sig-clr").onclick = () => { sigs = []; sigInfo(); };
+  $("#pf-scan").onclick = () => openScanner((code) => {
+    const other = prodByCode(code);
+    if (other && other.id !== p.id){ toast("Gigamit na kini nga code sa: "+other.name, true); return; }
+    $("#pf-code").value = code;
+  }, false);
   $("#pf-cancel").onclick = closeModal;
   if (!isNew) $("#pf-del").onclick = async () => {
+    if (guardWrite()) return;
     if (!window.confirm("Papason ang produkto \"" + p.name + "\"?")) return;
     P = P.filter(x => x.id !== p.id);
     S.cart = S.cart.filter(c => c.pid !== p.id);
@@ -744,6 +518,7 @@ function showProductForm(p){
     toast("Napapas ang produkto");
   };
   $("#pf-save").onclick = async () => {
+    if (guardWrite()) return;
     const name = $("#pf-name").value.trim();
     if (!name){ toast("Ibutang ang ngalan sa produkto", true); return; }
     const code = $("#pf-code").value.trim();
@@ -754,7 +529,7 @@ function showProductForm(p){
       price: parseFloat($("#pf-price").value)||0,
       cost: parseFloat($("#pf-cost").value)||0,
       stock: parseInt($("#pf-stock").value)||0,
-      barcode: code, img, sigs,
+      barcode: code, img,
     };
     const i = P.findIndex(x => x.id === p.id);
     if (i >= 0) P[i] = upd; else P.push(upd);
@@ -766,6 +541,7 @@ function showProductForm(p){
 
 // ================= cart & checkout =================
 function addToCart(pid, silent){
+  if (guardWrite()) return;
   const p = prod(pid);
   if (!p) return;
   const row = S.cart.find(c => c.pid === pid);
@@ -776,89 +552,123 @@ function addToCart(pid, silent){
 function renderIfTinda(){ if (S.tab === "tinda") render(); }
 function cartTotal(){ return S.cart.reduce((s,c)=>s+c.price*c.qty,0); }
 
-function scanForCheckout(mode){
-  openScanner({
-    continuous: true,
-    mode: mode === "photo" ? "photo" : "code",
-    onCode: (code) => {
-      const p = prodByCode(code);
-      if (p){ addToCart(p.id, true); $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price); }
-      else { $("#scan-msg").textContent = "Wala sa listahan: " + code; }
-    },
-    onPhoto: (snap) => {
-      const hits = rankProducts(snap.sig, 3);
-      const sure = hits.length && hits[0].sc >= ID_SURE &&
-                   (hits.length < 2 || hits[0].sc - hits[1].sc >= ID_GAP);
-      if (sure){
-        const p = hits[0].p;
-        addToCart(p.id, true);
-        $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price) +
-          "  ("+Math.round(hits[0].sc*100)+"%)";
-        return;
-      }
-      $("#scan-msg").textContent = hits.length ? "Kinsa niini?" : "Wala mailhi";
-      showCands(hits, hits.length ? "Pilia ang husto" : "Walay susama nga produkto", (p) => {
-        if (!p) return;
-        addToCart(p.id, true);
-        $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price);
-        // tudloan ang app aron mas paspas sunod
-        const s = snap.sig;
-        p.sigs = Array.isArray(p.sigs) ? p.sigs : [];
-        if (p.sigs.length < 5){ p.sigs.push(s); idbPut("products", p).catch(()=>{}); }
-      });
-    },
-  });
+function scanForCheckout(){
+  openScanner((code) => {
+    const p = prodByCode(code);
+    if (p){ addToCart(p.id, true); $("#scan-msg").textContent = "\u2713 " + p.name + " — " + peso(p.price); }
+    else { $("#scan-msg").textContent = "Wala sa listahan: " + code; }
+  }, true);
 }
 
 function showCheckout(){
   if (!S.cart.length) return;
   const total = cartTotal();
-  openModal(
-    '<div class="display m-title">Bayad</div>'+
-    '<div class="sukli"><span>TOTAL</span><span class="mono b" style="font-weight:700">'+peso(total)+'</span></div>'+
-    '<div class="f-label">Kwarta gihatag</div>'+
-    '<input class="f-input mono" id="co-cash" type="number" inputmode="decimal" placeholder="'+num(total)+'" style="font-size:22px;text-align:right">'+
-    '<div class="sukli"><span>SUKLI</span><span class="mono" id="co-change">\u20B10.00</span></div>'+
-    '<div class="m-actions">'+
-      '<button class="m-cancel" id="co-cancel">Balik</button>'+
-      '<button class="m-save" id="co-ok" style="background:var(--green)">Human na — irekord</button>'+
-    '</div>'
-  );
-  const cash = $("#co-cash");
-  const upd = () => {
-    const c = parseFloat(cash.value)||0;
-    const ch = c - total;
-    const el = $("#co-change");
-    el.textContent = peso(Math.max(0,ch));
-    el.style.color = c && ch < 0 ? "var(--rust)" : "var(--green)";
-  };
-  cash.oninput = upd;
-  cash.focus();
-  $("#co-cancel").onclick = closeModal;
-  $("#co-ok").onclick = async () => {
-    const c = parseFloat(cash.value)||total;
-    const sale = {
-      id:"s_"+Date.now(), ts:new Date().toISOString(),
-      items:S.cart.map(x=>({ pid:x.pid, name:x.name, price:x.price, cost:x.cost, qty:x.qty })),
-      total, cash:c, change:Math.max(0, c-total),
-    };
-    SALES.unshift(sale);
-    // ibanan ang stock
-    const changed = [];
-    for (const it of sale.items){
-      const p = prod(it.pid);
-      if (p){ p.stock = Math.max(0, (p.stock||0) - it.qty); changed.push(p); }
+  let mode = "cash", sel = null;
+  const draw = () => {
+    let h = '<div class="display m-title">Bayad</div>'+
+      '<div class="sukli"><span>TOTAL</span><span class="mono b" style="font-weight:700">'+peso(total)+'</span></div>'+
+      '<div style="display:flex;gap:6px;margin:10px 0">'+
+        payBtn("cash","\uD83D\uDCB5 CASH","bayad karon")+
+        payBtn("gcash","\uD83D\uDCF1 GCASH","o e-wallet")+
+        payBtn("lista","\uD83D\uDCD2 LISTA","utang usa")+
+      '</div>';
+    if (mode==="cash"){
+      h += '<div class="f-label">Kwarta gihatag</div>'+
+        '<input class="f-input mono" id="co-cash" type="number" inputmode="decimal" placeholder="'+num(total)+'" style="font-size:22px;text-align:right">'+
+        '<div class="sukli"><span>SUKLI</span><span class="mono" id="co-change">\u20B10.00</span></div>';
+    } else if (mode==="gcash"){
+      h += '<div style="padding:14px;border:2px dashed var(--green);border-radius:10px;text-align:center;font-size:14px;margin-bottom:6px">Kompirmaha nga nadawat na ang <b>'+peso(total)+'</b> sa GCash / e-wallet.</div>';
+    } else {
+      h += '<div class="f-label">Kang kinsa ilista?</div>'+
+        '<input class="f-input" id="co-cust-q" placeholder="I-type ang ngalan..." autocomplete="off">'+
+        '<div id="co-cust-list" style="max-height:180px;overflow-y:auto;margin:6px 0"></div>';
+      if (sel) h += '<div style="padding:10px;border:2px dashed var(--amber);border-radius:10px;font-size:14px;margin-bottom:6px">Ilista kang: <b>'+esc(sel.name)+'</b>'+(sel.balance>0?' <span style="color:var(--rust)">(utang karon: '+peso(sel.balance)+')</span>':'')+'</div>';
     }
-    S.cart = [];
-    closeModal();
-    try {
-      await idbPut("sales", sale);
-      for (const p of changed) await idbPut("products", p);
-    } catch(e){ toast("Wala ma-save sa database", true); }
-    render();
-    toast("Sukli: " + peso(sale.change));
-    if (SET.autoPrint) printReceipt(sale);
+    h += '<div class="m-actions">'+
+      '<button class="m-cancel" id="co-cancel">Balik</button>'+
+      '<button class="m-save" id="co-ok" style="background:var(--green)">'+
+        (mode==="cash" ? "Human na — irekord" : mode==="gcash" ? "\u2714 Bayad na via GCash" : (sel ? "\uD83D\uDCD2 Ilista kang "+esc(sel.name) : "Pilia una ang customer"))+
+      '</button></div>';
+    openModal(h);
+    document.querySelectorAll("[data-paymode]").forEach(b => b.onclick = () => { mode = b.dataset.paymode; draw(); });
+    $("#co-cancel").onclick = closeModal;
+    if (mode==="cash"){
+      const cash = $("#co-cash");
+      const upd = () => {
+        const c = parseFloat(cash.value)||0;
+        const ch = c - total;
+        const el = $("#co-change");
+        el.textContent = peso(Math.max(0,ch));
+        el.style.color = c && ch < 0 ? "var(--rust)" : "var(--green)";
+      };
+      cash.oninput = upd;
+      cash.focus();
+    }
+    if (mode==="lista"){
+      const q = $("#co-cust-q");
+      const list = $("#co-cust-list");
+      const drawList = () => {
+        const t = q.value.trim().toLowerCase();
+        const found = CUST.filter(c=>!t||c.name.toLowerCase().includes(t)).sort((a,b)=>b.balance-a.balance).slice(0,20);
+        let lh = found.map(c=>'<div class="tx-row" style="cursor:pointer" data-pick="'+esc(c.id)+'"><div class="info"><div class="top"><span>'+esc(c.name)+'</span><span class="mono" style="color:'+(c.balance>0?'var(--rust)':'var(--green)')+'">'+(c.balance>0?peso(c.balance):"\u2714")+'</span></div></div></div>').join("");
+        const typed = q.value.trim();
+        if (typed && !CUST.some(c=>c.name.toLowerCase()===typed.toLowerCase()))
+          lh += '<button class="m-save" style="width:100%;margin-top:6px;background:var(--amber)" id="co-cust-new">\u2795 Idugang si "'+esc(typed)+'"</button>';
+        list.innerHTML = lh || '<div style="font-size:13px;color:var(--muted);padding:8px">Wala pay customer — i-type ang ngalan aron idugang.</div>';
+        list.querySelectorAll("[data-pick]").forEach(d => d.onclick = () => { sel = cust(d.dataset.pick); draw(); });
+        const nb = $("#co-cust-new");
+        if (nb) nb.onclick = async () => {
+          const c = { id:"c_"+Date.now(), name:typed, balance:0 };
+          CUST.push(c); await saveCust();
+          sel = c; draw();
+        };
+      };
+      q.oninput = drawList;
+      drawList();
+      q.focus();
+    }
+    $("#co-ok").onclick = async () => {
+      if (guardWrite()) return;
+      let c = total, ch = 0, custId = null, custName = "";
+      if (mode==="cash"){
+        c = parseFloat($("#co-cash").value)||total;
+        if (c < total - 0.001){ toast("Kulang ang kwarta", true); return; }
+        ch = Math.max(0, c-total);
+      } else if (mode==="lista"){
+        if (!sel){ toast("Pilia una kang kinsa ilista", true); return; }
+        c = 0; custId = sel.id; custName = sel.name;
+      }
+      const sale = {
+        id:"s_"+Date.now(), ts:new Date().toISOString(),
+        items:S.cart.map(x=>({ pid:x.pid, name:x.name, price:x.price, cost:x.cost, qty:x.qty })),
+        total, cash:c, change:ch, method:mode, custId, custName,
+      };
+      SALES.unshift(sale);
+      const changed = [];
+      for (const it of sale.items){
+        const p = prod(it.pid);
+        if (p){ p.stock = Math.max(0, (p.stock||0) - it.qty); changed.push(p); }
+      }
+      if (mode==="lista"){ const cc = cust(custId); if (cc){ cc.balance += total; await saveCust(); } }
+      S.cart = [];
+      closeModal();
+      try {
+        await idbPut("sales", sale);
+        for (const p of changed) await idbPut("products", p);
+      } catch(e){ toast("Wala ma-save sa database", true); }
+      render();
+      if (mode==="lista") toast("Gilista kang "+custName+": "+peso(total));
+      else if (mode==="gcash") toast("Bayad via GCash: "+peso(total));
+      else toast("Sukli: " + peso(sale.change));
+      if (SET.autoPrint) printReceipt(sale);
+    };
   };
+  function payBtn(m, big, small){
+    return '<button data-paymode="'+m+'" style="flex:1;padding:10px 4px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer;line-height:1.3;'+
+      (mode===m ? 'border:2px solid var(--green);background:#EAF3E6;color:var(--green)' : 'border:2px solid var(--line);background:var(--bg);color:var(--ink)')+
+      '">'+big+'<div style="font-weight:600;font-size:10px;color:'+(mode===m?'var(--green)':'var(--muted)')+'">'+small+'</div></button>';
+  }
+  draw();
 }
 
 // ================= printing =================
@@ -874,8 +684,16 @@ function printReceipt(sale){
   }
   h += '<div>'+sep+'</div>';
   h += '<div class="ln b"><span>TOTAL</span><span>'+peso(sale.total)+'</span></div>';
-  h += '<div class="ln"><span>KWARTA</span><span>'+peso(sale.cash)+'</span></div>';
-  h += '<div class="ln"><span>SUKLI</span><span>'+peso(sale.change)+'</span></div>';
+  if (sale.method==="gcash"){
+    h += '<div class="ln"><span>BAYAD VIA</span><span>GCASH</span></div>';
+  } else if (sale.method==="lista"){
+    h += '<div class="ln b"><span>GILISTA KANG</span><span>'+esc(sale.custName||"")+'</span></div>';
+    const cc = sale.custId ? cust(sale.custId) : null;
+    if (cc) h += '<div class="ln"><span>KINATIBUK-ANG UTANG</span><span>'+peso(cc.balance)+'</span></div>';
+  } else {
+    h += '<div class="ln"><span>KWARTA</span><span>'+peso(sale.cash)+'</span></div>';
+    h += '<div class="ln"><span>SUKLI</span><span>'+peso(sale.change)+'</span></div>';
+  }
   h += '<div>'+sep+'</div><div class="c">Daghang salamat! Balik-balik!</div></div>';
   $("#print-area").innerHTML = h;
   setTimeout(()=>window.print(), 100);
@@ -949,7 +767,7 @@ function exportProductsCSV(){
   toast("Na-download ang CSV");
 }
 function backupJSON(){
-  const data = { app:"sarisari-pos", ver:1, exported:new Date().toISOString(), products:P, sales:SALES, settings:SET };
+  const data = { app:"sarisari-pos", ver:2, exported:new Date().toISOString(), products:P, sales:SALES, settings:SET, customers:CUST, payments:PAYS, expenses:EXPS, closings:CLOSINGS };
   downloadFile("sarisari-backup-"+dstamp()+".json", JSON.stringify(data), "application/json");
   toast("Na-download ang backup (apil ang mga litrato)");
 }
@@ -959,18 +777,22 @@ function handleRestore(e){
   if (!file) return;
   const reader = new FileReader();
   reader.onload = async () => {
+    if (guardWrite()) return;
     try {
       const d = JSON.parse(reader.result);
       const prods = Array.isArray(d.products) ? d.products : [];
       const sales = Array.isArray(d.sales) ? d.sales : [];
       if (!window.confirm("Ilisan ang tanang data karon gamit ang backup?\n("+prods.length+" produkto, "+sales.length+" halin)")) return;
-      if (SET.adminHash){ const pw = window.prompt("Admin password aron i-restore (mopuli sa database):"); if (pw===null) return; if (pwHash(pw) !== SET.adminHash){ toast("Sayop ang admin password", true); return; } }
       P = prods; SALES = sales; SET = { ...DEFAULT_SETTINGS, ...(d.settings||{}) };
+      CUST = Array.isArray(d.customers) ? d.customers : [];
+      PAYS = Array.isArray(d.payments) ? d.payments : [];
+      EXPS = Array.isArray(d.expenses) ? d.expenses : [];
+      CLOSINGS = Array.isArray(d.closings) ? d.closings : [];
       try {
         await idbClear("products"); await idbClear("sales");
         for (const p of P) await idbPut("products", p);
         for (const s of SALES) await idbPut("sales", s);
-        await saveSettings();
+        await saveSettings(); await saveCust(); await savePays(); await saveExps(); await saveClosings();
       } catch(err){ toast("Na-restore pero wala ma-save sa database", true); }
       S.cart = [];
       render();
@@ -981,6 +803,21 @@ function handleRestore(e){
 }
 
 // ================= render =================
+function applyTrial(){
+  const b = document.getElementById("trial-banner");
+  if (!b) return;
+  if (trialExpired()){
+    b.style.cssText = "background:var(--rust);color:#fff;border-radius:10px;padding:10px 12px;margin:0 4px 12px;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:10px";
+    b.innerHTML = '<span><b>Nahuman na ang trial.</b> Read-only na \u2014 i-backup ang imong data sa Setting.</span><button id="tb-bk" style="border:none;background:#fff;color:var(--rust);border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;white-space:nowrap">I-backup</button>';
+    const bk = document.getElementById("tb-bk"); if (bk) bk.onclick = () => { S.tab="setting"; render(); };
+  } else if (false){ /* FULL VERSION — walay trial banner */
+    const dl = daysLeft();
+    b.style.cssText = "background:#FFF6E5;color:var(--amber);border:1px solid #F0D9A8;border-radius:10px;padding:8px 12px;margin:0 4px 12px;font-size:12px;text-align:center";
+    b.textContent = "Trial: " + dl + " ka adlaw ang nabilin";
+  } else {
+    b.style.cssText = "display:none";
+  }
+}
 function applyFontScale(){
   try {
     const z = String((SET.fontScale||100)/100);
@@ -989,6 +826,7 @@ function applyFontScale(){
   } catch(e){}
 }
 function render(){
+  applyTrial();
   applyFontScale();
   $("#hdr-title").innerHTML = esc(SET.shopName||"Sari-Sari") + ' <span>POS</span>';
   $("#hdr-date").textContent = new Date().toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});
@@ -996,6 +834,7 @@ function render(){
   const v = $("#view");
   if (S.tab==="tinda") renderTinda(v);
   else if (S.tab==="produkto") renderProdukto(v);
+  else if (S.tab==="lista") renderLista(v);
   else if (S.tab==="rekord") renderRekord(v);
   else if (S.tab==="report") renderReport(v);
   else renderSetting(v);
@@ -1004,6 +843,7 @@ function renderNav(){
   const tabs = [
     {k:"tinda",label:"Tinda",ic:"\uD83D\uDED2"},
     {k:"produkto",label:"Produkto",ic:"\uD83D\uDCE6"},
+    {k:"lista",label:"Lista",ic:"\uD83D\uDCD2"},
     {k:"rekord",label:"Rekord",ic:"\uD83D\uDCCB"},
     {k:"report",label:"Report",ic:"\uD83D\uDCCA"},
     {k:"setting",label:"Setting",ic:"\u2699\uFE0F"},
@@ -1030,8 +870,7 @@ function renderTinda(v){
   let h = '<div class="tinda"><div>';
   h += '<div class="scan-row">'+
        '<button class="display scan-btn" id="btn-scan">\uD83D\uDCF7 I-scan</button>'+
-       '<button class="display scan-btn" id="btn-idscan" style="background:var(--ink)">\uD83D\uDD0D Ilha</button>'+
-       '<input class="search" id="tinda-search" placeholder="Pangita..." value="'+esc(S.search)+'">'+
+       '<input class="search" id="tinda-search" placeholder="Pangita og produkto..." value="'+esc(S.search)+'">'+
        '</div>';
   if (!P.length){
     h += '<div class="empty-box">Wala pay produkto. Adto sa <b>Produkto</b> tab aron magdugang — pwede nimo litratohan ug i-scan ang barcode.</div>';
@@ -1069,8 +908,7 @@ function renderTinda(v){
     const ll = P.filter(p => !qq || p.name.toLowerCase().includes(qq) || (p.barcode||"").includes(qq));
     if (grid){ grid.innerHTML = ll.map(productCard).join(""); bindBuy(v); }
   };
-  $("#btn-scan").onclick = () => scanForCheckout("code");
-  $("#btn-idscan").onclick = () => scanForCheckout("photo");
+  $("#btn-scan").onclick = scanForCheckout;
   bindBuy(v);
   v.querySelectorAll("[data-plus]").forEach(b => b.onclick = () => { const c=S.cart.find(x=>x.pid===b.dataset.plus); if(c) c.qty++; render(); });
   v.querySelectorAll("[data-minus]").forEach(b => b.onclick = () => {
@@ -1098,14 +936,10 @@ function renderProdukto(v){
     const sorted = [...P].sort((a,b)=>a.name.localeCompare(b.name));
     h += '<div class="card" style="margin-top:12px">';
     for (const p of sorted){
-      const tags = [];
-      if (p.barcode) tags.push("\u2016 " + esc(p.barcode));
-      if (sigCount(p)) tags.push("\uD83D\uDD0D litrato-ID (" + sigCount(p) + ")");
-      if (!tags.length) tags.push("walay barcode / litrato-ID");
       h += '<div class="inv-row" data-edit="'+esc(p.id)+'">'+
         (p.img ? '<img src="'+p.img+'" alt="">' : '<div class="ph-empty2">\uD83D\uDECD\uFE0F</div>')+
         '<div class="info"><div class="nm">'+esc(p.name)+'</div>'+
-        '<div class="sub">'+tags.join(" \u00B7 ")+'</div></div>'+
+        '<div class="sub">'+(p.barcode ? "\u2016 "+esc(p.barcode) : "walay barcode")+'</div></div>'+
         '<div><div class="mono pr">'+peso(p.price)+'</div>'+
         '<div class="mono st'+(p.stock<=low?" low":"")+'">'+(p.stock||0)+' pcs</div></div></div>';
     }
@@ -1117,6 +951,104 @@ function renderProdukto(v){
   v.querySelectorAll("[data-edit]").forEach(r => r.onclick = () => showProductForm(prod(r.dataset.edit)));
 }
 
+function renderLista(v){
+  let tot = 0, withU = 0;
+  for (const c of CUST){ tot += c.balance; if (c.balance>0) withU++; }
+  let h = '<div style="max-width:640px;margin:0 auto">';
+  h += '<div style="background:var(--ink);color:#fff;border-radius:12px;padding:14px;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'+
+    '<span>Kinatibuk-ang utang kanimo<br><small style="opacity:.7">'+withU+' naay utang \u00B7 '+CUST.length+' ka customer</small></span>'+
+    '<b class="mono" style="font-size:22px;color:var(--amber)">'+peso(tot)+'</b></div>';
+  h += '<button class="m-save" style="width:100%;margin-bottom:12px;background:var(--green)" id="li-new">\u2795 Bag-ong customer</button>';
+  const sorted = CUST.slice().sort((a,b)=>b.balance-a.balance);
+  if (!sorted.length){
+    h += '<div style="text-align:center;padding:40px 20px;color:var(--muted)"><div style="font-size:34px;opacity:.5">\uD83D\uDCD2</div>'+
+      '<div class="display" style="font-size:17px">Wala pay listahan</div>'+
+      '<div style="font-size:13px;margin-top:4px">Ang mga gilista sa LISTA button sa Bayad makita dinhi.</div></div>';
+  }
+  for (const c of sorted){
+    const ini = (c.name.trim().charAt(0)||"?").toUpperCase();
+    h += '<div class="card" style="display:flex;align-items:center;gap:12px;padding:13px;margin-bottom:10px">'+
+      '<div style="width:44px;height:44px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;flex-shrink:0">'+esc(ini)+'</div>'+
+      '<div style="flex:1;min-width:0"><b style="font-size:16px">'+esc(c.name)+'</b><div style="font-size:12px;color:var(--muted)">'+(c.balance>0?"naay utang":"walay utang")+'</div></div>'+
+      '<div class="mono" style="font-size:17px;font-weight:800;color:'+(c.balance>0?'var(--rust)':'var(--green)')+'">'+(c.balance>0?peso(c.balance):"\u2714 Bayad")+'</div>'+
+      (c.balance>0?'<button class="m-save" style="background:var(--green);flex-shrink:0" data-bayad="'+esc(c.id)+'">\uD83D\uDCB0 Bayad</button>':'')+
+      '</div>';
+  }
+  h += '</div>';
+  v.innerHTML = h;
+  $("#li-new").onclick = () => {
+    openModal('<div class="display m-title">Bag-ong customer</div>'+
+      '<input class="f-input" id="nc-name" placeholder="Ngalan sa customer">'+
+      '<div class="m-actions"><button class="m-cancel" id="nc-x">Balik</button><button class="m-save" id="nc-ok">Idugang</button></div>');
+    $("#nc-x").onclick = closeModal;
+    $("#nc-ok").onclick = async () => {
+      const n = $("#nc-name").value.trim();
+      if (!n){ toast("Ibutang ang ngalan", true); return; }
+      CUST.push({ id:"c_"+Date.now(), name:n, balance:0 });
+      await saveCust(); closeModal(); render(); toast("Nadugang si "+n);
+    };
+    $("#nc-name").focus();
+  };
+  v.querySelectorAll("[data-bayad]").forEach(b => b.onclick = () => {
+    const c = cust(b.dataset.bayad); if (!c || c.balance<=0) return;
+    openModal('<div class="display m-title">Bayad ni '+esc(c.name)+'</div>'+
+      '<div class="sukli"><span>UTANG</span><span class="mono b" style="color:var(--rust)">'+peso(c.balance)+'</span></div>'+
+      '<div class="f-label">Pila ang gibayad?</div>'+
+      '<input class="f-input mono" id="by-amt" type="number" inputmode="decimal" value="'+c.balance.toFixed(2)+'" style="font-size:22px;text-align:right">'+
+      '<div class="m-actions"><button class="m-cancel" id="by-x">Balik</button><button class="m-save" id="by-ok" style="background:var(--green)">\uD83D\uDCB0 Irekord ang bayad</button></div>');
+    $("#by-x").onclick = closeModal;
+    $("#by-amt").focus();
+    $("#by-ok").onclick = async () => {
+      if (guardWrite()) return;
+      const amt = parseFloat($("#by-amt").value)||0;
+      if (amt<=0){ toast("Ibutang ang saktong kantidad", true); return; }
+      if (amt > c.balance + 0.001){ toast("Sobra sa iyang utang ("+peso(c.balance)+")", true); return; }
+      c.balance = Math.max(0, c.balance - amt);
+      PAYS.unshift({ ts:new Date().toISOString(), custId:c.id, custName:c.name, amount:amt });
+      await saveCust(); await savePays();
+      closeModal(); render();
+      toast(c.balance>0 ? "Nabayran: "+peso(amt)+" \u2014 nabilin "+peso(c.balance) : "Bayad na tanan si "+c.name+"! \uD83C\uDF89");
+    };
+  });
+}
+function showGastoModal(){
+  openModal('<div class="display m-title">May Gasto</div>'+
+    '<input class="f-input" id="gx-name" placeholder="Unsa? (plastik, yelo, kuryente...)">'+
+    '<div class="f-label">Pila?</div>'+
+    '<input class="f-input mono" id="gx-amt" type="number" inputmode="decimal" placeholder="0.00" style="font-size:22px;text-align:right">'+
+    '<div class="m-actions"><button class="m-cancel" id="gx-x">Balik</button><button class="m-save" id="gx-ok" style="background:var(--rust)">\u2796 Irekord ang gasto</button></div>');
+  $("#gx-x").onclick = closeModal;
+  $("#gx-name").focus();
+  $("#gx-ok").onclick = async () => {
+    if (guardWrite()) return;
+    const n = $("#gx-name").value.trim(), amt = parseFloat($("#gx-amt").value)||0;
+    if (!n || amt<=0){ toast("Ibutang ang ngalan ug kantidad", true); return; }
+    EXPS.unshift({ ts:new Date().toISOString(), name:n, amount:amt });
+    await saveExps(); closeModal(); render(); toast("Narekord ang gasto: "+peso(amt));
+  };
+}
+function showCloseDayModal(){
+  const tk = dateKey(new Date().toISOString());
+  if (CLOSINGS.some(c=>c.date===tk)){ toast("Sirado na kining adlawa."); return; }
+  const f = todayFigures();
+  openModal('<div class="display m-title">\uD83D\uDD12 Isara ang Adlaw</div>'+
+    '<div class="sukli"><span>Angay naa sa cash drawer</span><span class="mono b">'+peso(f.drawer)+'</span></div>'+
+    '<div class="f-label">Ihapa ang kwarta sa drawer. Pila ang naihap nimo?</div>'+
+    '<input class="f-input mono" id="cd-amt" type="number" inputmode="decimal" value="'+f.drawer.toFixed(2)+'" style="font-size:22px;text-align:right">'+
+    '<div class="m-actions"><button class="m-cancel" id="cd-x">Balik</button><button class="m-save" id="cd-ok" style="background:var(--ink)">Isara</button></div>');
+  $("#cd-x").onclick = closeModal;
+  $("#cd-amt").focus();
+  $("#cd-ok").onclick = async () => {
+    if (guardWrite()) return;
+    const counted = parseFloat($("#cd-amt").value)||0;
+    const diff = counted - f.drawer;
+    CLOSINGS.unshift({ date:tk, expected:f.drawer, counted, diff });
+    await saveClosings(); closeModal(); render();
+    if (Math.abs(diff)<0.01) toast("\u2714 SAKTO ang kwarta! Maayong gabii.");
+    else if (diff<0) toast("\u26A0 KULANG og "+peso(-diff), true);
+    else toast("SOBRA og "+peso(diff)+" \u2014 i-double check ang sukli.");
+  };
+}
 function renderRekord(v){
   if (!SALES.length){
     v.innerHTML = '<div style="text-align:center;padding:60px 20px;color:var(--muted)">'+
@@ -1140,7 +1072,7 @@ function renderRekord(v){
       h += '<div class="tx-row"><div class="info"><div class="top">'+
            '<span class="display" style="font-size:14px;color:var(--green)">'+timeStr(s.ts)+'</span>'+
            '<span class="mono">'+peso(s.total)+'</span></div>'+
-           '<div class="sub">'+s.items.map(it=>esc(it.name)+" x"+it.qty).join(" \u00B7 ")+'</div></div>'+
+           '<div class="sub">'+(s.method==="gcash"?"\uD83D\uDCF1 GCash \u00B7 ":s.method==="lista"?"\uD83D\uDCD2 "+esc(s.custName||"Lista")+" \u00B7 ":"")+s.items.map(it=>esc(it.name)+" x"+it.qty).join(" \u00B7 ")+'</div></div>'+
            '<button class="print-mini" data-print="'+esc(s.id)+'" title="I-print ang resibo">\uD83D\uDDA8</button></div>';
     }
     h += '</div></div>';
@@ -1156,6 +1088,34 @@ function renderRekord(v){
 function renderReport(v){
   const r = reportData();
   let h = '<div style="max-width:720px;margin:0 auto">';
+  /* ---- karon nga adlaw ---- */
+  const f = todayFigures();
+  const tkNow = dateKey(new Date().toISOString());
+  const closed = CLOSINGS.find(c=>c.date===tkNow);
+  h += '<div class="card" style="border:2px solid var(--green);padding:14px;margin-bottom:14px">';
+  h += '<div class="display" style="font-size:15px;margin-bottom:10px">\uD83D\uDCC5 Karon nga adlaw</div>';
+  h += '<div class="rep-grid" style="margin-bottom:10px">';
+  const tcells = [
+    ["Halin (tanan)", peso(f.total), "var(--ink)"],
+    ["\uD83D\uDCB5 Cash", peso(f.cash), "var(--green)"],
+    ["\uD83D\uDCF1 GCash", peso(f.gcash), "var(--green)"],
+    ["\uD83D\uDCD2 Nadugang sa lista", peso(f.lista), "var(--amber)"],
+    ["\uD83D\uDCB0 Nasingil nga utang", peso(f.collect), "var(--green)"],
+    ["\u2796 Gasto", "\u2212"+peso(f.gastos), "var(--rust)"],
+    ["Angay naa sa cash drawer", peso(f.drawer), "var(--green)"],
+  ];
+  for (const [lb,vl,cl] of tcells)
+    h += '<div class="stat"><div class="lb">'+lb+'</div><div class="mono vl" style="color:'+cl+'">'+vl+'</div></div>';
+  h += '</div>';
+  const todayExp = EXPS.filter(e=>inPeriod(e.ts,"day"));
+  for (const e of todayExp)
+    h += '<div style="display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px dashed var(--line)"><span>\u2796 '+esc(e.name)+'</span><span class="mono">'+peso(e.amount)+' <button data-delexp="'+e.ts+'" style="border:none;background:none;color:var(--rust);cursor:pointer">\u2715</button></span></div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">';
+  h += '<button class="m-save" style="flex:1;min-width:130px;background:var(--rust)" id="rp-gasto">\u2796 May Gasto</button>';
+  h += closed
+    ? '<button class="m-save" style="flex:1;min-width:130px;background:var(--green);cursor:default">'+(Math.abs(closed.diff)<0.01?"\u2714 Sirado \u2014 SAKTO":(closed.diff<0?"\u2714 Sirado \u2014 kulang "+peso(-closed.diff):"\u2714 Sirado \u2014 sobra "+peso(closed.diff)))+'</button>'
+    : '<button class="m-save" style="flex:1;min-width:130px;background:var(--ink)" id="rp-close">\uD83D\uDD12 Isara ang Adlaw</button>';
+  h += '</div></div>';
   h += '<div class="period-row">';
   for (const p of PERIODS){
     h += '<button class="display period-btn'+(S.period===p.k?" on":"")+'" data-period="'+p.k+'">'+p.label+'</button>';
@@ -1190,6 +1150,12 @@ function renderReport(v){
   v.innerHTML = h;
   v.querySelectorAll("[data-period]").forEach(b => b.onclick = () => { S.period=b.dataset.period; render(); });
   $("#print-report").onclick = printReport;
+  const rg = $("#rp-gasto"); if (rg) rg.onclick = showGastoModal;
+  const rc = $("#rp-close"); if (rc) rc.onclick = showCloseDayModal;
+  v.querySelectorAll("[data-delexp]").forEach(b => b.onclick = async () => {
+    EXPS = EXPS.filter(e=>e.ts!==b.dataset.delexp);
+    await saveExps(); render();
+  });
 }
 
 function renderSetting(v){
@@ -1274,6 +1240,7 @@ function renderSetting(v){
   $("#clr-all").onclick = () => { S.confirmClear = "all"; render(); };
   const cy = $("#clr-yes");
   if (cy) cy.onclick = async () => {
+    if (guardWrite()) return;
     if (SET.adminHash && pwHash(($("#clr-pass")||{value:""}).value||"") !== SET.adminHash){ toast("Sayop ang admin password", true); return; }
     if (S.confirmClear === "all"){
       P = []; SALES = []; SET = { ...DEFAULT_SETTINGS }; S.cart = [];
@@ -1329,16 +1296,19 @@ function renderSetting(v){
     SALES = (await idbAll("sales")).sort((a,b)=> new Date(b.ts)-new Date(a.ts));
     const kv = await new Promise((res)=>{ try{ const q=store("kv","readonly").get(KEY_SET); q.onsuccess=()=>res(q.result); q.onerror=()=>res(null);}catch(e){res(null);} });
     if (kv && kv.v) SET = { ...DEFAULT_SETTINGS, ...kv.v };
+    const kvc = await idbGet("kv","customers"); if (kvc && kvc.v) CUST = kvc.v;
+    const kvp = await idbGet("kv","payments"); if (kvp && kvp.v) PAYS = kvp.v;
+    const kve = await idbGet("kv","expenses"); if (kve && kve.v) EXPS = kve.v;
+    const kvl = await idbGet("kv","closings"); if (kvl && kvl.v) CLOSINGS = kvl.v;
+    { const t = await idbGet("kv","trial"); const now = Date.now();
+      if (t && t.v && t.v.installDate) TRIAL = t.v; else TRIAL = { installDate:now, lastSeen:now };
+      if (now > (TRIAL.lastSeen||0)) TRIAL.lastSeen = now;
+      await idbPut("kv", { k:"trial", v:TRIAL }).catch(()=>{}); }
   } catch(e) {
     MEM_ONLY = true;
   }
   render();
   if (MEM_ONLY) toast("Pahibalo: dili ma-save ang data niining browser", true);
-  // himoon ang litrato-ID sa mga daan nga produkto nga adunay litrato
-  try {
-    const n = await ensureSigs();
-    if (n){ render(); toast("Naandam ang litrato-ID sa "+n+" ka produkto"); }
-  } catch(e){}
 })();
 </script>
 </body>
