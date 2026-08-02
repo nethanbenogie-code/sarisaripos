@@ -192,7 +192,7 @@
   nav button.on{color:var(--red)}
   nav .ic{font-size:19px;line-height:1}
   nav .lb{font-size:11px;margin-top:2px}
-  #toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:999px;font-size:15px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:80;display:none}
+  #toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:999px;font-size:15px;max-width:88vw;white-space:normal;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:90;display:none}
   #toast.bad{background:var(--rust)}
 
   /* printing */
@@ -223,9 +223,12 @@
     </header>
     <main id="view"></main>
   </div>
-  <div id="toast"></div>
   <nav><div class="inner" id="nav"></div></nav>
 </div>
+
+<!-- toast lives outside #app: #app has `zoom` applied, which creates a stacking
+     context that would trap the toast behind the fullscreen scanner overlay -->
+<div id="toast"></div>
 
 <div id="modal-bg"><div id="modal"></div></div>
 
@@ -1236,13 +1239,15 @@ function showProductForm(p){
 }
 
 // ================= cart & checkout =================
+// returns true kung nadugang gyud sa cart
 function addToCart(pid, silent){
   const p = prod(pid);
-  if (!p) return;
+  if (!p) return false;
   const row = S.cart.find(c => c.pid === pid);
   if (row) row.qty += 1;
   else S.cart.push({ pid, name:p.name, price:p.price, cost:p.cost||0, qty:1 });
   if (!silent) render(); else renderIfTinda();
+  return true;
 }
 function renderIfTinda(){ if (S.tab === "tinda") render(); }
 function cartTotal(){ return S.cart.reduce((s,c)=>s+c.price*c.qty,0); }
@@ -1253,8 +1258,8 @@ function scanForCheckout(mode){
     mode: mode === "photo" ? "photo" : "code",
     onCode: (code) => {
       const p = prodByCode(code);
-      if (p){ addToCart(p.id, true); $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price); }
-      else { $("#scan-msg").textContent = T("scan_not_in_list") + code; }
+      if (!p){ $("#scan-msg").textContent = T("scan_not_in_list") + code; return; }
+      if (addToCart(p.id, true)) $("#scan-msg").textContent = "\u2713 " + p.name + " \u2014 " + peso(p.price);
     },
     onPhoto: (snap) => {
       const hits = rankProducts(snap.sig, 3);
